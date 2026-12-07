@@ -37,6 +37,7 @@ using MorrusPOS.Application.Features.Reports;
 using MorrusPOS.Infrastructure;
 using MorrusPOS.Infrastructure.Options;
 using Microsoft.Extensions.Options;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -120,6 +121,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddAuthorization();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // shortcut: per-business quota is local to this process; use a shared quota before deploying multiple API replicas.
+    options.AddPolicy("analytics-ai", context =>
+        RateLimitPartition.GetFixedWindowLimiter(context.User.FindFirst("business_id")?.Value ?? "anonymous", _ =>
+            new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0 }));
+    options.OnRejected = async (context, ct) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retry))
+            context.HttpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(retry.TotalSeconds)).ToString();
+        await context.HttpContext.Response.WriteAsJsonAsync(new { code = "AI_RATE_LIMIT", error = "Maksimal 5 permintaan analisis per bisnis setiap 10 menit." }, ct);
+    };
+});
 
 // Custom Permission-based Authorization (caching role permissions for sub-millisecond scalability)
 builder.Services.AddMemoryCache();
@@ -236,6 +252,7 @@ app.UseMiddleware<SubscriptionVerificationMiddleware>();
 // Guard multi-tenant: pastikan user hanya bisa akses data outlet-nya sendiri
 // (kecuali Owner, yang outlet_id-nya null di JWT claim)
 app.UseMiddleware<OutletTenantMiddleware>();
+app.UseRateLimiter();
 
 app.MapControllers();
 app.MapHub<NotificationHub>("/hub/notifications");

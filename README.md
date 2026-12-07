@@ -231,6 +231,8 @@ Kalau port berbeda, ikuti URL yang muncul di terminal.
 
 Dokumentasi endpoint analitik Owner/Admin (Fase 1):
 [Analitik terstruktur](docs/analytics-phase-one.md).
+Integrasi narasi dan rekomendasi AI (Fase 2):
+[Analisis AI](docs/analytics-phase-two.md).
 
 Setelah API hidup:
 

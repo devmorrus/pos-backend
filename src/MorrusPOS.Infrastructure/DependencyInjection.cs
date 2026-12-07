@@ -83,6 +83,13 @@ public static class DependencyInjection
         services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IReportService, ReportService>();
         services.AddScoped<IAnalyticsService, AnalyticsService>();
+        services.AddOptions<AnalyticsAiOptions>()
+            .Bind(config.GetSection(AnalyticsAiOptions.SectionName))
+            .Validate(options => options.IsValid(), "Konfigurasi AnalyticsAi tidak valid; gunakan HTTPS, model/key terisi, dan batas timeout/token yang valid.")
+            .ValidateOnStart();
+        services.AddHttpClient<IAiAnalysisService, AiAnalysisService>(client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .RemoveAllLoggers();
         services.AddScoped<IChartOfAccountService, ChartOfAccountService>();
         services.AddScoped<ICashFlowService, CashFlowService>();
         services.AddScoped<ICashFlowPostingService, CashFlowPostingService>();
