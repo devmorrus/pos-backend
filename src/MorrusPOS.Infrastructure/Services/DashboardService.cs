@@ -28,64 +28,38 @@ public class DashboardService : IDashboardService
         var startUtc = DateTime.SpecifyKind(startDate.Date, DateTimeKind.Utc);
         var endUtc = DateTime.SpecifyKind(endDate.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
 
-        var query = _dbContext.Transactions
-            .AsNoTracking()
-            .Where(t => t.Status == TransactionStatus.Completed && t.CreatedAt >= startUtc && t.CreatedAt <= endUtc);
+        var snapshot = await SalesPeriodLoader.LoadAsync(_dbContext, outletId, startUtc, endUtc, ct);
 
-        if (outletId.HasValue)
-        {
-            query = query.Where(t => t.OutletId == outletId.Value);
-        }
-
-        // 1. Basic aggregates
-        var basicStats = await query
-            .Select(t => new { t.GrandTotal })
-            .ToListAsync(ct);
-
-        var totalSales = basicStats.Sum(t => t.GrandTotal);
-        var totalTransactions = basicStats.Count;
+        // Net sales exclude tax and service charge; refunds in this period are deducted.
+        var totalSales = snapshot.NetRevenue;
+        var totalTransactions = snapshot.Transactions.Count;
         var avgOrderValue = totalTransactions > 0 ? totalSales / totalTransactions : 0;
-
-        // 2. Gross profit and margin calculation
-        var itemCostsQuery = _dbContext.TransactionItems
-            .AsNoTracking()
-            .Where(ti => ti.Transaction.Status == TransactionStatus.Completed 
-                         && ti.Transaction.CreatedAt >= startUtc 
-                         && ti.Transaction.CreatedAt <= endUtc);
-
-        if (outletId.HasValue)
-        {
-            itemCostsQuery = itemCostsQuery.Where(ti => ti.Transaction.OutletId == outletId.Value);
-        }
-
-        var itemCosts = await itemCostsQuery
-            .Select(ti => new { ti.Qty, ti.UnitCost })
-            .ToListAsync(ct);
-
-        var cogs = itemCosts.Sum(ti => ti.Qty * ti.UnitCost);
-        var grossProfit = totalSales - cogs;
+        var grossProfit = snapshot.GrossProfit;
         var grossMargin = totalSales > 0 ? (grossProfit / totalSales) * 100 : 0;
 
-        // 3. Sales trend
-        // Since we are running in PostgreSQL or InMemory, we can do client-side grouping after fetching keys to avoid SQL translation issues for dates
-        var trendData = await query
-            .Select(t => new { t.CreatedAt, t.GrandTotal })
-            .ToListAsync(ct);
+        // 3. Sales trend (net of refunds, grouped by the date the sale/refund happened)
+        var trend = snapshot.Transactions
+            .GroupBy(transaction => transaction.OccurredAt.Date)
+            .ToDictionary(
+                group => group.Key,
+                group => (Sales: group.Sum(transaction => transaction.Subtotal - transaction.DiscountTotal), Count: group.Count()));
 
-        var salesTrend = trendData
-            .GroupBy(t => t.CreatedAt.Date)
-            .Select(g => new SalesTrendItemDto(
-                g.Key,
-                g.Sum(t => t.GrandTotal),
-                g.Count()
-            ))
-            .OrderBy(x => x.Date)
+        foreach (var refund in snapshot.RefundLines)
+        {
+            var date = refund.OccurredAt.Date;
+            var current = trend.GetValueOrDefault(date);
+            trend[date] = (current.Sales + refund.Revenue, current.Count);
+        }
+
+        var salesTrend = trend
+            .OrderBy(item => item.Key)
+            .Select(item => new SalesTrendItemDto(item.Key, item.Value.Sales, item.Value.Count))
             .ToList();
 
         // 4. Payment methods
         var paymentsQuery = _dbContext.Payments
             .AsNoTracking()
-            .Where(p => p.Transaction.Status == TransactionStatus.Completed 
+            .Where(p => (p.Transaction.Status == TransactionStatus.Completed || p.Transaction.Status == TransactionStatus.Refunded)
                         && p.Transaction.CreatedAt >= startUtc 
                         && p.Transaction.CreatedAt <= endUtc);
 
@@ -108,117 +82,90 @@ public class DashboardService : IDashboardService
             .OrderByDescending(x => x.Amount)
             .ToList();
 
-        // 5. Sales channels
-        var channelsData = await query
-            .Select(t => new { t.Channel, t.GrandTotal })
-            .ToListAsync(ct);
+        // 5. Sales channels (net of refunds)
+        var channels = snapshot.Transactions
+            .GroupBy(transaction => transaction.Channel)
+            .ToDictionary(
+                group => group.Key,
+                group => (Amount: group.Sum(transaction => transaction.Subtotal - transaction.DiscountTotal), Count: group.Count()));
 
-        var salesChannels = channelsData
-            .GroupBy(t => t.Channel)
-            .Select(g => new ChannelDistributionDto(
-                g.Key,
-                g.Sum(t => t.GrandTotal),
-                g.Count()
-            ))
+        foreach (var refund in snapshot.RefundLines)
+        {
+            var current = channels.GetValueOrDefault(refund.Channel);
+            channels[refund.Channel] = (current.Amount + refund.Revenue, current.Count);
+        }
+
+        var salesChannels = channels
+            .Select(item => new ChannelDistributionDto(item.Key, item.Value.Amount, item.Value.Count))
             .OrderByDescending(x => x.Amount)
             .ToList();
 
-        // 6. Top products
-        var topProductsQuery = _dbContext.TransactionItems
-            .AsNoTracking()
-            .Where(ti => ti.Transaction.Status == TransactionStatus.Completed 
-                         && ti.Transaction.CreatedAt >= startUtc 
-                         && ti.Transaction.CreatedAt <= endUtc);
-
-        if (outletId.HasValue)
-        {
-            topProductsQuery = topProductsQuery.Where(ti => ti.Transaction.OutletId == outletId.Value);
-        }
-
-        var topProductsData = await topProductsQuery
-            .Select(ti => new { ti.ProductId, ProductName = ti.Product.Name, Sku = ti.Product.Sku, ti.Qty, ti.LineTotal })
-            .ToListAsync(ct);
-
-        var topProducts = topProductsData
-            .GroupBy(ti => new { ti.ProductId, ti.ProductName, ti.Sku })
-            .Select(g => new TopProductDto(
-                g.Key.ProductId,
-                g.Key.ProductName,
-                g.Key.Sku,
-                g.Sum(ti => ti.Qty),
-                g.Sum(ti => ti.LineTotal)
+        // 6. Top products (net qty and revenue after discounts and refunds)
+        var topProducts = snapshot.NetLines
+            .GroupBy(line => new { line.ProductId, line.ProductName, line.Sku })
+            .Select(group => new TopProductDto(
+                group.Key.ProductId,
+                group.Key.ProductName,
+                group.Key.Sku,
+                group.Sum(line => line.Qty),
+                group.Sum(line => line.Revenue)
             ))
-            .OrderByDescending(x => x.QtySold)
+            .OrderByDescending(product => product.QtySold)
             .Take(5)
             .ToList();
 
-        // 7. Top Categories (netsales per category)
-        var topCategoriesQuery = _dbContext.TransactionItems
-            .AsNoTracking()
-            .Where(ti => ti.Transaction.Status == TransactionStatus.Completed
-                         && ti.Transaction.CreatedAt >= startUtc
-                         && ti.Transaction.CreatedAt <= endUtc);
+        // 7. Top categories (net sales per category)
+        var categoryTransactionCounts = snapshot.Transactions
+            .SelectMany(transaction => transaction.Items)
+            .GroupBy(line => line.CategoryId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Select(line => line.TransactionId).Distinct().Count());
 
-        if (outletId.HasValue)
-        {
-            topCategoriesQuery = topCategoriesQuery.Where(ti => ti.Transaction.OutletId == outletId.Value);
-        }
-
-        var topCategoriesData = await topCategoriesQuery
-            .Select(ti => new
+        var topCategoriesGrouped = snapshot.NetLines
+            .GroupBy(line => line.CategoryId)
+            .Select(group =>
             {
-                ti.TransactionId,
-                ti.Qty,
-                ti.LineTotal,
-                ProductCategoryId = ti.Product.CategoryId,
-                CategoryName = ti.Product.Category != null ? ti.Product.Category.Name : null
-            })
-            .ToListAsync(ct);
-
-        var tanpaKategoriId = Guid.Empty;
-        const string tanpaKategoriName = "Tanpa Kategori";
-
-        var topCategoriesGrouped = topCategoriesData
-            .GroupBy(x => x.CategoryName == null ? tanpaKategoriId : x.ProductCategoryId)
-            .Select(g =>
-            {
-                var first = g.First();
-                var categoryName = first.CategoryName ?? tanpaKategoriName;
-                var categoryId = g.Key;
-                var totalRevenue = g.Sum(x => x.LineTotal);
-                var totalQty = g.Sum(x => x.Qty);
-                var distinctTransactions = g.Select(x => x.TransactionId).Distinct().Count();
+                var first = group.First();
+                var totalRevenue = group.Sum(line => line.Revenue);
+                var totalQty = group.Sum(line => line.Qty);
                 var contribution = totalSales > 0 ? (totalRevenue / totalSales) * 100 : 0;
                 return new TopCategoryDto(
-                    categoryId,
-                    categoryName,
+                    group.Key,
+                    first.CategoryName,
                     totalRevenue,
                     totalQty,
-                    distinctTransactions,
+                    categoryTransactionCounts.GetValueOrDefault(group.Key),
                     Math.Round(contribution, 2)
                 );
             })
-            .OrderByDescending(x => x.TotalRevenue)
+            .OrderByDescending(category => category.TotalRevenue)
             .Take(5)
             .ToList();
 
-        // 8. Outlet comparisons
+        // 8. Outlet comparisons (net of refunds)
         var outletComparisons = new List<OutletSalesComparisonDto>();
         if (!outletId.HasValue)
         {
-            var outletData = await query
-                .Select(t => new { t.OutletId, OutletName = t.Outlet.Name, t.GrandTotal })
-                .ToListAsync(ct);
+            var outlets = snapshot.Transactions
+                .GroupBy(transaction => transaction.OutletId)
+                .ToDictionary(
+                    group => group.Key,
+                    group => (Name: group.First().OutletName, Sales: group.Sum(transaction => transaction.Subtotal - transaction.DiscountTotal), Count: group.Count()));
 
-            outletComparisons = outletData
-                .GroupBy(t => new { t.OutletId, t.OutletName })
-                .Select(g => new OutletSalesComparisonDto(
-                    g.Key.OutletId,
-                    g.Key.OutletName,
-                    g.Sum(t => t.GrandTotal),
-                    g.Count()
-                ))
-                .OrderByDescending(x => x.TotalSales)
+            foreach (var refund in snapshot.RefundLines)
+            {
+                var current = outlets.GetValueOrDefault(refund.OutletId);
+                outlets[refund.OutletId] = (current.Name ?? refund.OutletName, current.Sales + refund.Revenue, current.Count);
+            }
+
+            outletComparisons = outlets
+                .Select(item => new OutletSalesComparisonDto(
+                    item.Key,
+                    item.Value.Name,
+                    item.Value.Sales,
+                    item.Value.Count))
+                .OrderByDescending(outlet => outlet.TotalSales)
                 .ToList();
         }
 

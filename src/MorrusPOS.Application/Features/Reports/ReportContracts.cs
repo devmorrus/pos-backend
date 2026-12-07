@@ -16,6 +16,7 @@ public record ProfitLossReportDto(
     decimal NetRevenue,
     decimal CostOfGoodsSold,
     decimal GrossProfit,
+    decimal TotalRefund,
     IReadOnlyList<ProfitLossCategorySummaryDto> CategoryBreakdown
 );
 
@@ -142,6 +143,7 @@ public record SalesRecapReportDto(
     decimal NetRevenue,
     decimal CostOfGoodsSold,
     decimal GrossProfit,
+    decimal TotalRefund,
     IReadOnlyList<SalesProductSummaryDto> ProductBreakdown,
     IReadOnlyList<SalesPaymentSummaryDto> PaymentBreakdown
 );

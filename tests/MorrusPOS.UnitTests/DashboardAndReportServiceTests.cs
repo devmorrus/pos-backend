@@ -366,4 +366,347 @@ public class DashboardAndReportServiceTests : IDisposable
         export.ContentType.Should().Be("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         export.FileName.Should().Contain("Rekap_Penjualan");
     }
+
+    [Fact]
+    public async Task SalesReports_Should_ExcludeTaxAndDeductRefunds()
+    {
+        // Arrange
+        var outletId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var transactionId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var saleDate = new DateTime(2026, 1, 10, 9, 0, 0, DateTimeKind.Utc);
+        var refundDate = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+
+        _dbContext.Outlets.Add(new Outlet { Id = outletId, Code = "OUT-1", Name = "Outlet 1", IsActive = true });
+        _dbContext.Categories.Add(new Category { Id = categoryId, Name = "Makanan" });
+        _dbContext.Products.Add(new Product
+        {
+            Id = productId,
+            CategoryId = categoryId,
+            Sku = "SKU-REFUND",
+            Name = "Nasi Goreng",
+            BasePrice = 50000,
+            CostPrice = 30000,
+            Unit = "pcs",
+            IsActive = true
+        });
+
+        _dbContext.Transactions.Add(new Transaction
+        {
+            Id = transactionId,
+            OutletId = outletId,
+            UserId = Guid.NewGuid(),
+            TransactionNumber = "TRX-REFUND",
+            Channel = TransactionChannel.Pos,
+            Status = TransactionStatus.Completed,
+            Subtotal = 100000,
+            DiscountTotal = 10000,
+            PromoDiscountTotal = 10000,
+            ServiceChargeTotal = 5000,
+            TaxTotal = 11000,
+            GrandTotal = 106000,
+            CreatedAt = saleDate
+        });
+
+        _dbContext.TransactionItems.Add(new TransactionItem
+        {
+            Id = itemId,
+            TransactionId = transactionId,
+            ProductId = productId,
+            Qty = 2,
+            UnitPrice = 50000,
+            UnitCost = 30000,
+            DiscountAmount = 0,
+            LineTotal = 100000
+        });
+
+        _dbContext.Payments.Add(new Payment
+        {
+            Id = Guid.NewGuid(),
+            TransactionId = transactionId,
+            Method = PaymentMethod.Cash,
+            Amount = 106000
+        });
+
+        _dbContext.Returns.Add(new Return
+        {
+            Id = Guid.NewGuid(),
+            TransactionId = transactionId,
+            TransactionItemId = itemId,
+            Qty = 1,
+            RefundMethod = "refund",
+            ProcessedBy = Guid.NewGuid(),
+            CreatedAt = refundDate
+        });
+
+        // Exchange is intentionally ignored until the replacement item is recorded.
+        _dbContext.Returns.Add(new Return
+        {
+            Id = Guid.NewGuid(),
+            TransactionId = transactionId,
+            TransactionItemId = itemId,
+            Qty = 1,
+            RefundMethod = "exchange",
+            ProcessedBy = Guid.NewGuid(),
+            CreatedAt = refundDate
+        });
+
+        await _dbContext.SaveChangesAsync();
+
+        var dashboardService = new DashboardService(_dbContext);
+        var reportService = new ReportService(_dbContext);
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var end = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc);
+
+        // Act
+        var dashboard = await dashboardService.GetSummaryAsync(outletId, start, end);
+        var salesRecap = await reportService.GetSalesRecapReportAsync(outletId, start, end);
+        var profitLoss = await reportService.GetProfitLossReportAsync(outletId, start, end);
+
+        // Assert - dashboard excludes tax and service charge, refund is deducted
+        dashboard.TotalSales.Should().Be(45000);
+        dashboard.TotalTransactions.Should().Be(1);
+        dashboard.AverageOrderValue.Should().Be(45000);
+        dashboard.GrossProfit.Should().Be(15000);
+        ((double)dashboard.GrossMargin).Should().BeApproximately(33.33, 0.01);
+        dashboard.PaymentMethods.Single().Amount.Should().Be(106000);
+        dashboard.SalesChannels.Single().Amount.Should().Be(45000);
+        dashboard.TopProducts.Single().QtySold.Should().Be(1);
+        dashboard.TopProducts.Single().TotalRevenue.Should().Be(45000);
+        dashboard.TopCategories.Single().TotalRevenue.Should().Be(45000);
+        dashboard.TopCategories.Single().TotalQtySold.Should().Be(1);
+        dashboard.TopCategories.Single().TransactionCount.Should().Be(1);
+        dashboard.TopCategories.Single().ContributionPercentage.Should().Be(100);
+
+        // Assert - sales recap deducts the refund and allocates the promo discount
+        salesRecap.GrossRevenue.Should().Be(100000);
+        salesRecap.TotalDiscount.Should().Be(10000);
+        salesRecap.TotalRefund.Should().Be(45000);
+        salesRecap.NetRevenue.Should().Be(45000);
+        salesRecap.CostOfGoodsSold.Should().Be(30000);
+        salesRecap.GrossProfit.Should().Be(15000);
+        salesRecap.ProductBreakdown.Single().TotalQty.Should().Be(1);
+        salesRecap.ProductBreakdown.Single().TotalRevenue.Should().Be(45000);
+        salesRecap.ProductBreakdown.Single().TotalCostOfGoodsSold.Should().Be(30000);
+        salesRecap.ProductBreakdown.Single().TotalGrossProfit.Should().Be(15000);
+
+        // Assert - profit/loss uses pre-tax revenue and deducts the refund
+        profitLoss.GrossRevenue.Should().Be(100000);
+        profitLoss.TotalDiscount.Should().Be(10000);
+        profitLoss.TotalTax.Should().Be(11000);
+        profitLoss.TotalRefund.Should().Be(45000);
+        profitLoss.NetRevenue.Should().Be(45000);
+        profitLoss.CostOfGoodsSold.Should().Be(30000);
+        profitLoss.GrossProfit.Should().Be(15000);
+        profitLoss.CategoryBreakdown.Single().Revenue.Should().Be(45000);
+        profitLoss.CategoryBreakdown.Single().CostOfGoodsSold.Should().Be(30000);
+        profitLoss.CategoryBreakdown.Single().GrossProfit.Should().Be(15000);
+    }
+
+    [Fact]
+    public async Task SalesReports_Should_AttributeRefundToReturnPeriod()
+    {
+        // Arrange
+        var outletId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var transactionId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var saleDate = new DateTime(2026, 1, 10, 9, 0, 0, DateTimeKind.Utc);
+        var refundDate = new DateTime(2026, 2, 5, 10, 0, 0, DateTimeKind.Utc);
+
+        _dbContext.Outlets.Add(new Outlet { Id = outletId, Code = "OUT-1", Name = "Outlet 1", IsActive = true });
+        _dbContext.Categories.Add(new Category { Id = categoryId, Name = "Minuman" });
+        _dbContext.Products.Add(new Product
+        {
+            Id = productId,
+            CategoryId = categoryId,
+            Sku = "SKU-PERIOD",
+            Name = "Es Teh",
+            BasePrice = 50000,
+            CostPrice = 30000,
+            Unit = "pcs",
+            IsActive = true
+        });
+
+        _dbContext.Transactions.Add(new Transaction
+        {
+            Id = transactionId,
+            OutletId = outletId,
+            UserId = Guid.NewGuid(),
+            TransactionNumber = "TRX-PERIOD",
+            Channel = TransactionChannel.Pos,
+            Status = TransactionStatus.Completed,
+            Subtotal = 100000,
+            DiscountTotal = 10000,
+            PromoDiscountTotal = 10000,
+            GrandTotal = 90000,
+            CreatedAt = saleDate
+        });
+
+        _dbContext.TransactionItems.Add(new TransactionItem
+        {
+            Id = itemId,
+            TransactionId = transactionId,
+            ProductId = productId,
+            Qty = 2,
+            UnitPrice = 50000,
+            UnitCost = 30000,
+            DiscountAmount = 0,
+            LineTotal = 100000
+        });
+
+        _dbContext.Returns.Add(new Return
+        {
+            Id = Guid.NewGuid(),
+            TransactionId = transactionId,
+            TransactionItemId = itemId,
+            Qty = 1,
+            RefundMethod = "refund",
+            ProcessedBy = Guid.NewGuid(),
+            CreatedAt = refundDate
+        });
+
+        await _dbContext.SaveChangesAsync();
+
+        var dashboardService = new DashboardService(_dbContext);
+        var reportService = new ReportService(_dbContext);
+        var januaryStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var januaryEnd = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc);
+        var februaryStart = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+        var februaryEnd = new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc);
+
+        // Act
+        var januaryRecap = await reportService.GetSalesRecapReportAsync(outletId, januaryStart, januaryEnd);
+        var februaryRecap = await reportService.GetSalesRecapReportAsync(outletId, februaryStart, februaryEnd);
+        var februaryDashboard = await dashboardService.GetSummaryAsync(outletId, februaryStart, februaryEnd);
+
+        // Assert - January keeps the original sale
+        januaryRecap.NetRevenue.Should().Be(90000);
+        januaryRecap.TotalRefund.Should().Be(0);
+        januaryRecap.CostOfGoodsSold.Should().Be(60000);
+        januaryRecap.ProductBreakdown.Single().TotalQty.Should().Be(2);
+
+        // Assert - February records the refund, even though the sale happened in January
+        februaryRecap.GrossRevenue.Should().Be(0);
+        februaryRecap.TotalRefund.Should().Be(45000);
+        februaryRecap.NetRevenue.Should().Be(-45000);
+        februaryRecap.CostOfGoodsSold.Should().Be(-30000);
+        februaryRecap.GrossProfit.Should().Be(-15000);
+        februaryRecap.ProductBreakdown.Single().TotalQty.Should().Be(-1);
+        februaryRecap.ProductBreakdown.Single().TotalRevenue.Should().Be(-45000);
+        februaryDashboard.TotalSales.Should().Be(-45000);
+        februaryDashboard.TotalTransactions.Should().Be(0);
+        februaryDashboard.AverageOrderValue.Should().Be(0);
+        februaryDashboard.GrossProfit.Should().Be(-15000);
+        februaryDashboard.GrossMargin.Should().Be(0);
+        februaryDashboard.TopProducts.Single().QtySold.Should().Be(-1);
+    }
+
+    [Fact]
+    public async Task Dashboard_Should_IncludeFullyRefundedSaleWithoutDoubleCounting()
+    {
+        // Arrange
+        var outletId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var transactionId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var saleDate = new DateTime(2026, 3, 10, 9, 0, 0, DateTimeKind.Utc);
+
+        _dbContext.Outlets.Add(new Outlet { Id = outletId, Code = "OUT-1", Name = "Outlet 1", IsActive = true });
+        _dbContext.Categories.Add(new Category { Id = categoryId, Name = "Snack" });
+        _dbContext.Products.Add(new Product
+        {
+            Id = productId,
+            CategoryId = categoryId,
+            Sku = "SKU-FULL-REFUND",
+            Name = "Keripik",
+            BasePrice = 10000,
+            CostPrice = 6000,
+            Unit = "pcs",
+            IsActive = true
+        });
+
+        _dbContext.Transactions.Add(new Transaction
+        {
+            Id = transactionId,
+            OutletId = outletId,
+            UserId = Guid.NewGuid(),
+            TransactionNumber = "TRX-FULL-REFUND",
+            Channel = TransactionChannel.Pos,
+            Status = TransactionStatus.Refunded,
+            Subtotal = 10000,
+            DiscountTotal = 1000,
+            PromoDiscountTotal = 1000,
+            GrandTotal = 9000,
+            CreatedAt = saleDate
+        });
+
+        _dbContext.TransactionItems.Add(new TransactionItem
+        {
+            Id = itemId,
+            TransactionId = transactionId,
+            ProductId = productId,
+            Qty = 1,
+            UnitPrice = 10000,
+            UnitCost = 6000,
+            DiscountAmount = 0,
+            LineTotal = 10000
+        });
+
+        _dbContext.Returns.Add(new Return
+        {
+            Id = Guid.NewGuid(),
+            TransactionId = transactionId,
+            TransactionItemId = itemId,
+            Qty = 1,
+            RefundMethod = "refund",
+            ProcessedBy = Guid.NewGuid(),
+            CreatedAt = saleDate.AddHours(1)
+        });
+
+        // Voided sales must not be counted at all.
+        _dbContext.Transactions.Add(new Transaction
+        {
+            Id = Guid.NewGuid(),
+            OutletId = outletId,
+            UserId = Guid.NewGuid(),
+            TransactionNumber = "TRX-VOIDED",
+            Channel = TransactionChannel.Pos,
+            Status = TransactionStatus.Voided,
+            Subtotal = 50000,
+            DiscountTotal = 0,
+            GrandTotal = 50000,
+            CreatedAt = saleDate
+        });
+
+        await _dbContext.SaveChangesAsync();
+
+        var dashboardService = new DashboardService(_dbContext);
+        var reportService = new ReportService(_dbContext);
+        var start = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        var end = new DateTime(2026, 3, 31, 0, 0, 0, DateTimeKind.Utc);
+
+        // Act
+        var dashboard = await dashboardService.GetSummaryAsync(outletId, start, end);
+        var salesRecap = await reportService.GetSalesRecapReportAsync(outletId, start, end);
+
+        // Assert
+        dashboard.TotalSales.Should().Be(0);
+        dashboard.TotalTransactions.Should().Be(1);
+        dashboard.GrossProfit.Should().Be(0);
+        dashboard.GrossMargin.Should().Be(0);
+        dashboard.TopProducts.Single().QtySold.Should().Be(0);
+        dashboard.TopProducts.Single().TotalRevenue.Should().Be(0);
+
+        salesRecap.NetRevenue.Should().Be(0);
+        salesRecap.TotalRefund.Should().Be(9000);
+        salesRecap.CostOfGoodsSold.Should().Be(0);
+        salesRecap.GrossProfit.Should().Be(0);
+        salesRecap.ProductBreakdown.Single().TotalQty.Should().Be(0);
+        salesRecap.ProductBreakdown.Single().TotalRevenue.Should().Be(0);
+    }
 }

@@ -261,6 +261,11 @@ public class RefreshTokenConfiguration : IEntityTypeConfiguration<RefreshToken>
         builder.Property(x => x.Token).HasMaxLength(255).IsRequired();
         builder.HasIndex(x => x.Token).IsUnique();
 
+        builder.HasOne(x => x.Business)
+            .WithMany()
+            .HasForeignKey(x => x.BusinessId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.HasOne(x => x.User)
             .WithMany(u => u.RefreshTokens)
             .HasForeignKey(x => x.UserId)
