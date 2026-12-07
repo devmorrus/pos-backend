@@ -28,6 +28,7 @@ internal sealed record SalesTransactionLine(
     decimal Subtotal,
     decimal DiscountTotal,
     decimal TaxTotal,
+    decimal ServiceChargeTotal,
     IReadOnlyList<SalesLine> Items);
 
 internal sealed class SalesPeriodSnapshot
@@ -47,7 +48,9 @@ internal sealed class SalesPeriodSnapshot
 
     public decimal GrossRevenue => Transactions.Sum(transaction => transaction.Subtotal);
     public decimal TotalDiscount => Transactions.Sum(transaction => transaction.DiscountTotal);
+    // Return records have no tax/service-charge amounts, so these remain original-sale totals.
     public decimal TotalTax => Transactions.Sum(transaction => transaction.TaxTotal);
+    public decimal TotalServiceCharge => Transactions.Sum(transaction => transaction.ServiceChargeTotal);
     public decimal TotalRefund => -RefundLines.Sum(line => line.Revenue);
     public decimal NetRevenue => Transactions.Sum(transaction => transaction.Subtotal - transaction.DiscountTotal) + RefundLines.Sum(line => line.Revenue);
     public decimal CostOfGoodsSold => Transactions.Sum(transaction => transaction.Items.Sum(item => item.Cost)) + RefundLines.Sum(line => line.Cost);
@@ -97,7 +100,8 @@ internal static class SalesPeriodLoader
                 transaction.CreatedAt,
                 transaction.Subtotal,
                 transaction.DiscountTotal,
-                transaction.TaxTotal
+                transaction.TaxTotal,
+                transaction.ServiceChargeTotal
             })
             .ToListAsync(ct);
 
@@ -221,6 +225,7 @@ internal static class SalesPeriodLoader
                 header.Subtotal,
                 header.DiscountTotal,
                 header.TaxTotal,
+                header.ServiceChargeTotal,
                 lines));
         }
 

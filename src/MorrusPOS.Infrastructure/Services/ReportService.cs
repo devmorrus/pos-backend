@@ -549,6 +549,7 @@ public class ReportService : IReportService
             snapshot.GrossRevenue,
             snapshot.TotalDiscount,
             snapshot.TotalTax,
+            snapshot.TotalServiceCharge,
             snapshot.NetRevenue,
             snapshot.CostOfGoodsSold,
             snapshot.GrossProfit,
@@ -583,7 +584,9 @@ public class ReportService : IReportService
             AppendTextRow(sheetData, "Pendapatan Kotor (Gross Revenue)", report.GrossRevenue);
             AppendTextRow(sheetData, "Total Diskon", report.TotalDiscount);
             AppendTextRow(sheetData, "Total Refund", report.TotalRefund);
-            AppendTextRow(sheetData, "Total Pajak", report.TotalTax);
+            AppendTextRow(sheetData, "Total Pajak (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalTax);
+            AppendTextRow(sheetData, "Total Service Charge (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalServiceCharge);
+            AppendTextRow(sheetData, "Pengembalian pajak/service charge tidak dicatat dalam data retur.");
             AppendTextRow(sheetData, "Pendapatan Bersih (Net Revenue)", report.NetRevenue);
             AppendTextRow(sheetData, "Harga Pokok Penjualan (HPP / COGS)", report.CostOfGoodsSold);
             AppendTextRow(sheetData, "Laba Kotor (Gross Profit)", report.GrossProfit);
@@ -818,6 +821,8 @@ public class ReportService : IReportService
             outletName,
             snapshot.GrossRevenue,
             snapshot.TotalDiscount,
+            snapshot.TotalTax,
+            snapshot.TotalServiceCharge,
             snapshot.NetRevenue,
             snapshot.CostOfGoodsSold,
             snapshot.GrossProfit,
@@ -853,6 +858,9 @@ public class ReportService : IReportService
             AppendTextRow(sheetData, "Pendapatan Kotor (Gross Revenue)", report.GrossRevenue);
             AppendTextRow(sheetData, "Total Diskon", report.TotalDiscount);
             AppendTextRow(sheetData, "Total Refund", report.TotalRefund);
+            AppendTextRow(sheetData, "Total Pajak (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalTax);
+            AppendTextRow(sheetData, "Total Service Charge (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalServiceCharge);
+            AppendTextRow(sheetData, "Pengembalian pajak/service charge tidak dicatat dalam data retur.");
             AppendTextRow(sheetData, "Pendapatan Bersih (Net Revenue)", report.NetRevenue);
             AppendTextRow(sheetData, "Harga Pokok Penjualan (HPP / COGS)", report.CostOfGoodsSold);
             AppendTextRow(sheetData, "Laba Kotor (Gross Profit)", report.GrossProfit);
@@ -867,6 +875,7 @@ public class ReportService : IReportService
             AppendEmptyRow(sheetData);
 
             AppendTextRow(sheetData, "RINCIAN PENERIMAAN PER METODE PEMBAYARAN");
+            AppendTextRow(sheetData, "Penerimaan bruto transaksi asal, termasuk pajak/service charge dan belum dikurangi refund.");
             AppendTextRow(sheetData, "Metode Pembayaran", "Total Transaksi", "Total Diterima");
             foreach (var pay in report.PaymentBreakdown)
             {
