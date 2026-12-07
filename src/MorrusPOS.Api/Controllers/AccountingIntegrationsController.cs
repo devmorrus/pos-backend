@@ -15,11 +15,11 @@ public class AccountingIntegrationsController : ControllerBase
         _accountingIntegrationService = accountingIntegrationService;
     }
 
-    [HttpGet("status/{referenceType}/{referenceId:guid}")]
-    [HasPermission("account.manage")]
-    public async Task<ActionResult<AccountingPostingStatusDto>> GetStatus(string referenceType, Guid referenceId, CancellationToken ct)
+    [HttpGet("status/{referenceType}/{referenceIdentifier}")]
+    [Microsoft.AspNetCore.Authorization.Authorize]
+    public async Task<ActionResult<AccountingPostingStatusDto>> GetStatus(string referenceType, string referenceIdentifier, CancellationToken ct)
     {
-        var result = await _accountingIntegrationService.GetPostingStatusAsync(referenceType, referenceId, ct);
+        var result = await _accountingIntegrationService.GetPostingStatusAsync(referenceType, referenceIdentifier, ct);
         return Ok(result);
     }
 

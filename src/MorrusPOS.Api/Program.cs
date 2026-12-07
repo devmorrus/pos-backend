@@ -35,6 +35,8 @@ using MorrusPOS.Application.Features.Accounting;
 using MorrusPOS.Application.Features.Accounting.Validators;
 using MorrusPOS.Application.Features.Reports;
 using MorrusPOS.Infrastructure;
+using MorrusPOS.Infrastructure.Options;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -58,6 +60,7 @@ builder.Services.AddScoped<IValidator<VoidTransactionRequest>, VoidTransactionRe
 builder.Services.AddScoped<IValidator<RefundTransactionRequest>, RefundTransactionRequestValidator>();
 builder.Services.AddScoped<IValidator<CreateStockOpnameRequest>, CreateStockOpnameRequestValidator>();
 builder.Services.AddScoped<IValidator<CreateStockTransferRequest>, CreateStockTransferRequestValidator>();
+builder.Services.AddScoped<IValidator<UpsertBufferStockRequest>, UpsertBufferStockRequestValidator>();
 builder.Services.AddScoped<IValidator<CreateSupplierRequest>, CreateSupplierRequestValidator>();
 builder.Services.AddScoped<IValidator<UpdateSupplierRequest>, UpdateSupplierRequestValidator>();
 builder.Services.AddScoped<IValidator<CreatePurchaseOrderRequest>, CreatePurchaseOrderRequestValidator>();
@@ -165,6 +168,25 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+using (var scope = app.Services.CreateScope())
+{
+    var goBizOptions = scope.ServiceProvider.GetRequiredService<IOptions<GoBizOptions>>().Value;
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    int dbConfigCount = 0;
+    try
+    {
+        var db = scope.ServiceProvider.GetRequiredService<MorrusPOS.Infrastructure.Persistence.AppDbContext>();
+        dbConfigCount = db.Set<MorrusPOS.Domain.Entities.GoBizClientConfig>().Count(x => x.IsActive);
+    }
+    catch { /* DB belum migrate saat startup awal */ }
+    logger.LogInformation("GoBiz configured. DbConfigs={DbConfigs}. FallbackEnv={Env}. FallbackClientId={HasClientId}. FallbackSecret={HasSecret}. RedirectUri={RedirectUri}",
+        dbConfigCount,
+        goBizOptions.Environment,
+        !string.IsNullOrWhiteSpace(goBizOptions.ClientId),
+        !string.IsNullOrWhiteSpace(goBizOptions.ClientSecret),
+        goBizOptions.RedirectUri);
+}
 
 Console.WriteLine($"[DIAGNOSTIC] Current Directory: {Directory.GetCurrentDirectory()}");
 Console.WriteLine($"[DIAGNOSTIC] WebRootPath: {app.Environment.WebRootPath}");
