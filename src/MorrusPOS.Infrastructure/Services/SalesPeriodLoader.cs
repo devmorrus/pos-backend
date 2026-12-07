@@ -76,7 +76,8 @@ internal static class SalesPeriodLoader
         Guid? outletId,
         DateTime startUtc,
         DateTime endUtc,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Guid? businessId = null)
     {
         var transactionQuery = dbContext.Transactions
             .AsNoTracking()
@@ -88,6 +89,11 @@ internal static class SalesPeriodLoader
         if (outletId.HasValue)
         {
             transactionQuery = transactionQuery.Where(transaction => transaction.OutletId == outletId.Value);
+        }
+
+        if (businessId.HasValue)
+        {
+            transactionQuery = transactionQuery.Where(transaction => transaction.Outlet.BusinessId == businessId.Value);
         }
 
         var transactionHeaders = await transactionQuery
@@ -118,6 +124,11 @@ internal static class SalesPeriodLoader
         if (outletId.HasValue)
         {
             refundQuery = refundQuery.Where(returnRow => returnRow.Transaction.OutletId == outletId.Value);
+        }
+
+        if (businessId.HasValue)
+        {
+            refundQuery = refundQuery.Where(returnRow => returnRow.Transaction.Outlet.BusinessId == businessId.Value);
         }
 
         var refundRows = await refundQuery

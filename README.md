@@ -229,6 +229,9 @@ Kalau port berbeda, ikuti URL yang muncul di terminal.
 
 ## 9. Test cepat
 
+Dokumentasi endpoint analitik Owner/Admin (Fase 1):
+[Analitik terstruktur](docs/analytics-phase-one.md).
+
 Setelah API hidup:
 
 1. Buka Swagger.
