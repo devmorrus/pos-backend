@@ -22,4 +22,8 @@
     <ProjectReference Include="..\MorrusPOS.Infrastructure\MorrusPOS.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Update="appsettings.Local.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
 </Project>

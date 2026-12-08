@@ -17,6 +17,21 @@ export AnalyticsAi__Enabled="true"
 dotnet run --project src/MorrusPOS.Api
 ```
 
+### Alternatif lokal: edit file (Development saja)
+
+Gunakan `src/MorrusPOS.Api/appsettings.Local.json` (contoh tanpa secret tersedia
+di `appsettings.Local.example.json`). Isi `AnalyticsAi.ApiKey` dengan key baru
+secara lokal, ubah `Enabled` menjadi `true`, simpan, lalu restart backend.
+Jangan gunakan key yang pernah dibagikan ke chat; cabut dan ganti key tersebut.
+
+File lokal dibaca hanya pada environment `Development`, setelah konfigurasi
+bawaan, sehingga nilainya mengalahkan export terminal lama. Perubahan file
+memerlukan restart; tidak ada reload konfigurasi otomatis. File sudah diabaikan
+Git dan dikecualikan dari output build/publish. Jangan menaruh key pada file
+example, `appsettings.json`, `appsettings.Development.json`, atau frontend.
+File lokal tetap plaintext di komputer: jangan dibagikan atau dimasukkan backup
+publik. Production tetap gunakan secret manager/environment, bukan file ini.
+
 Konfigurasi `AnalyticsAi`:
 
 | Field | Default / batas |

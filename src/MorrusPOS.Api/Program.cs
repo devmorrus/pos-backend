@@ -41,6 +41,12 @@ using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
+if (builder.Environment.IsDevelopment())
+{
+    // Local development file wins over stale terminal exports; never load it in production.
+    builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: false);
+}
+
 // ---- Layer registration ----
 builder.Services.AddInfrastructure(builder.Configuration);
 
@@ -214,6 +220,8 @@ Console.WriteLine($"[DIAGNOSTIC] Uploads Folder Exists: {Directory.Exists(Path.C
 using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<MorrusPOS.Infrastructure.Persistence.AppDbContext>();
+    MorrusPOS.Infrastructure.Persistence.MigrationHistoryGuard.Validate(
+        await context.Database.GetAppliedMigrationsAsync(), context.Database.GetMigrations());
     await context.Database.MigrateAsync();
 }
 
