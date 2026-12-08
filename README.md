@@ -84,6 +84,29 @@ Kalau `dotnet build` berhasil, berarti source code siap lanjut ke setup database
 
 Project ini butuh database PostgreSQL.
 
+### Database development branch `feat/ai`
+
+Konfigurasi `appsettings.Development.json` pada branch ini memakai `morruspos_feat_ai`.
+Gunakan database terpisah karena database `morrusposs` dapat sudah memakai skema
+`dev_hilmi` (stok berbasis `StockLocationId`), sementara branch ini masih memakai `OutletId`.
+Jangan reset atau downgrade database lama untuk menjalankan branch ini.
+
+```bash
+createdb -h localhost -U morrus morruspos_feat_ai
+dotnet run --project src/MorrusPOS.Api
+```
+
+Startup otomatis menjalankan migration dan menyediakan akun development
+`owner@morruspos.com` / `owner123`. Database baru berisi seed bawaan, bukan salinan
+produk/transaksi dari database lama. Setelah berganti database, logout lalu login
+ulang agar sesi browser tidak memakai refresh token dari database sebelumnya.
+Sebelum checkout pertama, buat Chart of Accounts yang diperlukan: Kas (`asset`,
+kas/bank), Persediaan (`asset`), Penjualan (`revenue`), dan HPP (`cogs`).
+
+Jika memakai `ConnectionStrings__DefaultConnection` atau user secrets, pastikan
+override tersebut juga mengarah ke database yang benar. Startup menolak database
+yang mempunyai migration dari versi backend lain sebelum menjalankan migration.
+
 Kamu bisa pakai:
 
 - PostgreSQL lokal yang sudah terpasang di komputer
@@ -228,6 +251,11 @@ https://localhost:7100/swagger
 Kalau port berbeda, ikuti URL yang muncul di terminal.
 
 ## 9. Test cepat
+
+Dokumentasi endpoint analitik Owner/Admin (Fase 1):
+[Analitik terstruktur](docs/analytics-phase-one.md).
+Integrasi narasi dan rekomendasi AI (Fase 2):
+[Analisis AI](docs/analytics-phase-two.md).
 
 Setelah API hidup:
 

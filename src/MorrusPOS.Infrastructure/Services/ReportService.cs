@@ -517,14 +517,9 @@ public class ReportService : IReportService
         var startUtc = DateTime.SpecifyKind(startDate.Date, DateTimeKind.Utc);
         var endUtc = DateTime.SpecifyKind(endDate.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
 
-        var query = _dbContext.Transactions
-            .AsNoTracking()
-            .Where(t => t.Status == TransactionStatus.Completed && t.CreatedAt >= startUtc && t.CreatedAt <= endUtc);
-
         string outletName = "Semua Outlet";
         if (outletId.HasValue)
         {
-            query = query.Where(t => t.OutletId == outletId.Value);
             var outlet = await _dbContext.Outlets.FindAsync(new object[] { outletId.Value }, ct);
             if (outlet != null)
             {
@@ -532,48 +527,18 @@ public class ReportService : IReportService
             }
         }
 
-        var transactions = await query
-            .Select(t => new { t.Subtotal, t.DiscountTotal, t.TaxTotal, t.GrandTotal })
-            .ToListAsync(ct);
+        var snapshot = await SalesPeriodLoader.LoadAsync(_dbContext, outletId, startUtc, endUtc, ct);
 
-        decimal grossRevenue = transactions.Sum(t => t.Subtotal);
-        decimal totalDiscount = transactions.Sum(t => t.DiscountTotal);
-        decimal totalTax = transactions.Sum(t => t.TaxTotal);
-        decimal netRevenue = transactions.Sum(t => t.GrandTotal);
-
-        var itemCostsQuery = _dbContext.TransactionItems
-            .AsNoTracking()
-            .Where(ti => ti.Transaction.Status == TransactionStatus.Completed 
-                         && ti.Transaction.CreatedAt >= startUtc 
-                         && ti.Transaction.CreatedAt <= endUtc);
-
-        if (outletId.HasValue)
-        {
-            itemCostsQuery = itemCostsQuery.Where(ti => ti.Transaction.OutletId == outletId.Value);
-        }
-
-        var itemCosts = await itemCostsQuery
-            .Select(ti => new {
-                CategoryId = ti.Product.CategoryId,
-                CategoryName = ti.Product.Category != null ? ti.Product.Category.Name : "Tanpa Kategori",
-                Revenue = ti.LineTotal,
-                Cost = ti.Qty * ti.UnitCost
-            })
-            .ToListAsync(ct);
-
-        decimal costOfGoodsSold = itemCosts.Sum(ti => ti.Cost);
-        decimal grossProfit = netRevenue - costOfGoodsSold;
-
-        var categoryBreakdown = itemCosts
-            .GroupBy(x => new { x.CategoryId, x.CategoryName })
-            .Select(g => new ProfitLossCategorySummaryDto(
-                g.Key.CategoryId,
-                g.Key.CategoryName,
-                g.Sum(x => x.Revenue),
-                g.Sum(x => x.Cost),
-                g.Sum(x => x.Revenue - x.Cost)
+        var categoryBreakdown = snapshot.NetLines
+            .GroupBy(line => new { line.CategoryId, line.CategoryName })
+            .Select(group => new ProfitLossCategorySummaryDto(
+                group.Key.CategoryId,
+                group.Key.CategoryName,
+                group.Sum(line => line.Revenue),
+                group.Sum(line => line.Cost),
+                group.Sum(line => line.Revenue - line.Cost)
             ))
-            .OrderByDescending(x => x.Revenue)
+            .OrderByDescending(category => category.Revenue)
             .ToList();
 
         return new ProfitLossReportDto(
@@ -581,12 +546,14 @@ public class ReportService : IReportService
             endDate,
             outletId,
             outletName,
-            grossRevenue,
-            totalDiscount,
-            totalTax,
-            netRevenue,
-            costOfGoodsSold,
-            grossProfit,
+            snapshot.GrossRevenue,
+            snapshot.TotalDiscount,
+            snapshot.TotalTax,
+            snapshot.TotalServiceCharge,
+            snapshot.NetRevenue,
+            snapshot.CostOfGoodsSold,
+            snapshot.GrossProfit,
+            snapshot.TotalRefund,
             categoryBreakdown
         );
     }
@@ -616,7 +583,10 @@ public class ReportService : IReportService
             AppendTextRow(sheetData, "Metrik", "Nilai");
             AppendTextRow(sheetData, "Pendapatan Kotor (Gross Revenue)", report.GrossRevenue);
             AppendTextRow(sheetData, "Total Diskon", report.TotalDiscount);
-            AppendTextRow(sheetData, "Total Pajak", report.TotalTax);
+            AppendTextRow(sheetData, "Total Refund", report.TotalRefund);
+            AppendTextRow(sheetData, "Total Pajak (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalTax);
+            AppendTextRow(sheetData, "Total Service Charge (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalServiceCharge);
+            AppendTextRow(sheetData, "Pengembalian pajak/service charge tidak dicatat dalam data retur.");
             AppendTextRow(sheetData, "Pendapatan Bersih (Net Revenue)", report.NetRevenue);
             AppendTextRow(sheetData, "Harga Pokok Penjualan (HPP / COGS)", report.CostOfGoodsSold);
             AppendTextRow(sheetData, "Laba Kotor (Gross Profit)", report.GrossProfit);
@@ -791,14 +761,9 @@ public class ReportService : IReportService
         var startUtc = DateTime.SpecifyKind(startDate.Date, DateTimeKind.Utc);
         var endUtc = DateTime.SpecifyKind(endDate.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
 
-        var txQuery = _dbContext.Transactions
-            .AsNoTracking()
-            .Where(t => t.Status == TransactionStatus.Completed && t.CreatedAt >= startUtc && t.CreatedAt <= endUtc);
-
         string outletName = "Semua Outlet";
         if (outletId.HasValue)
         {
-            txQuery = txQuery.Where(t => t.OutletId == outletId.Value);
             var outlet = await _dbContext.Outlets.FindAsync(new object[] { outletId.Value }, ct);
             if (outlet != null)
             {
@@ -806,86 +771,64 @@ public class ReportService : IReportService
             }
         }
 
-        var transactions = await txQuery
-            .Select(t => new { t.Id, t.Subtotal, t.DiscountTotal, t.TaxTotal, t.GrandTotal })
-            .ToListAsync(ct);
+        var snapshot = await SalesPeriodLoader.LoadAsync(_dbContext, outletId, startUtc, endUtc, ct);
 
-        decimal grossRevenue = transactions.Sum(t => t.Subtotal);
-        decimal totalDiscount = transactions.Sum(t => t.DiscountTotal);
-        decimal totalTax = transactions.Sum(t => t.TaxTotal);
-        decimal netRevenue = transactions.Sum(t => t.GrandTotal);
-
-        var txIds = transactions.Select(t => t.Id).ToList();
-
-        var itemsQuery = _dbContext.TransactionItems
-            .AsNoTracking()
-            .Where(ti => txIds.Contains(ti.TransactionId));
-
-        var items = await itemsQuery
-            .Select(ti => new {
-                ti.ProductId,
-                ProductName = ti.Product.Name,
-                ProductSku = ti.Product.Sku,
-                ti.Qty,
-                ti.UnitPrice,
-                ti.LineTotal,
-                ti.UnitCost
-            })
-            .ToListAsync(ct);
-
-        var productBreakdown = items
-            .GroupBy(x => new { x.ProductId, x.ProductName, x.ProductSku })
-            .Select(g => {
-                var totalQty = g.Sum(x => x.Qty);
-                var totalRevenue = g.Sum(x => x.LineTotal);
-                var totalCost = g.Sum(x => x.Qty * x.UnitCost);
-                var totalProfit = totalRevenue - totalCost;
+        var productBreakdown = snapshot.NetLines
+            .GroupBy(line => new { line.ProductId, line.ProductName, line.Sku })
+            .Select(group =>
+            {
+                var totalQty = group.Sum(line => line.Qty);
+                var totalRevenue = group.Sum(line => line.Revenue);
+                var totalCost = group.Sum(line => line.Cost);
                 return new SalesProductSummaryDto(
-                    g.Key.ProductId,
-                    g.Key.ProductName,
-                    g.Key.ProductSku,
+                    group.Key.ProductId,
+                    group.Key.ProductName,
+                    group.Key.Sku,
                     totalQty,
                     totalRevenue,
                     totalCost,
-                    totalProfit
+                    totalRevenue - totalCost
                 );
             })
-            .OrderByDescending(x => x.TotalRevenue)
+            .OrderByDescending(product => product.TotalRevenue)
             .ToList();
 
-        decimal costOfGoodsSold = productBreakdown.Sum(x => x.TotalCostOfGoodsSold);
-        decimal grossProfit = netRevenue - costOfGoodsSold;
+        var txIds = snapshot.Transactions.Select(transaction => transaction.Id).ToList();
+        var payments = new List<SalesPaymentSummaryDto>();
+        if (txIds.Count > 0)
+        {
+            var paymentRows = await _dbContext.Payments
+                .AsNoTracking()
+                .Where(payment => txIds.Contains(payment.TransactionId))
+                .Select(payment => new { payment.Method, payment.Amount })
+                .ToListAsync(ct);
 
-        var paymentsQuery = _dbContext.Payments
-            .AsNoTracking()
-            .Where(p => txIds.Contains(p.TransactionId));
-
-        var payments = await paymentsQuery
-            .Select(p => new { PaymentMethod = p.Method, p.Amount })
-            .ToListAsync(ct);
-
-        var paymentBreakdown = payments
-            .GroupBy(x => x.PaymentMethod)
-            .Select(g => new SalesPaymentSummaryDto(
-                string.IsNullOrWhiteSpace(g.Key) ? "Lainnya" : g.Key,
-                g.Count(),
-                g.Sum(x => x.Amount)
-            ))
-            .OrderByDescending(x => x.TotalCollected)
-            .ToList();
+            payments = paymentRows
+                .GroupBy(payment => payment.Method)
+                .Select(group => new SalesPaymentSummaryDto(
+                    string.IsNullOrWhiteSpace(group.Key) ? "Lainnya" : group.Key,
+                    group.Count(),
+                    group.Sum(payment => payment.Amount)
+                ))
+                .OrderByDescending(payment => payment.TotalCollected)
+                .ToList();
+        }
 
         return new SalesRecapReportDto(
             startDate,
             endDate,
             outletId,
             outletName,
-            grossRevenue,
-            totalDiscount,
-            netRevenue,
-            costOfGoodsSold,
-            grossProfit,
+            snapshot.GrossRevenue,
+            snapshot.TotalDiscount,
+            snapshot.TotalTax,
+            snapshot.TotalServiceCharge,
+            snapshot.NetRevenue,
+            snapshot.CostOfGoodsSold,
+            snapshot.GrossProfit,
+            snapshot.TotalRefund,
             productBreakdown,
-            paymentBreakdown
+            payments
         );
     }
 
@@ -914,6 +857,10 @@ public class ReportService : IReportService
             AppendTextRow(sheetData, "Metrik", "Nilai");
             AppendTextRow(sheetData, "Pendapatan Kotor (Gross Revenue)", report.GrossRevenue);
             AppendTextRow(sheetData, "Total Diskon", report.TotalDiscount);
+            AppendTextRow(sheetData, "Total Refund", report.TotalRefund);
+            AppendTextRow(sheetData, "Total Pajak (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalTax);
+            AppendTextRow(sheetData, "Total Service Charge (Transaksi Asal, di Luar Pendapatan Bersih)", report.TotalServiceCharge);
+            AppendTextRow(sheetData, "Pengembalian pajak/service charge tidak dicatat dalam data retur.");
             AppendTextRow(sheetData, "Pendapatan Bersih (Net Revenue)", report.NetRevenue);
             AppendTextRow(sheetData, "Harga Pokok Penjualan (HPP / COGS)", report.CostOfGoodsSold);
             AppendTextRow(sheetData, "Laba Kotor (Gross Profit)", report.GrossProfit);
@@ -928,6 +875,7 @@ public class ReportService : IReportService
             AppendEmptyRow(sheetData);
 
             AppendTextRow(sheetData, "RINCIAN PENERIMAAN PER METODE PEMBAYARAN");
+            AppendTextRow(sheetData, "Penerimaan bruto transaksi asal, termasuk pajak/service charge dan belum dikurangi refund.");
             AppendTextRow(sheetData, "Metode Pembayaran", "Total Transaksi", "Total Diterima");
             foreach (var pay in report.PaymentBreakdown)
             {

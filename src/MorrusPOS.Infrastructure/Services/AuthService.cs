@@ -41,6 +41,7 @@ public class AuthService : IAuthService
 
         var refreshToken = new RefreshToken
         {
+            BusinessId = businessId ?? throw new InvalidOperationException("Akun tidak terhubung ke bisnis."),
             UserId = user.Id,
             Token = refreshTokenString,
             ExpiresAt = DateTime.UtcNow.AddDays(7)
@@ -91,6 +92,7 @@ public class AuthService : IAuthService
 
         var newRefreshToken = new RefreshToken
         {
+            BusinessId = businessId ?? throw new InvalidOperationException("Akun tidak terhubung ke bisnis."),
             UserId = user.Id,
             Token = newRefreshTokenString,
             ExpiresAt = DateTime.UtcNow.AddDays(7)
@@ -210,6 +212,7 @@ public class AuthService : IAuthService
 
             var refreshToken = new RefreshToken
             {
+                BusinessId = business.Id,
                 UserId = user.Id,
                 Token = refreshTokenString,
                 ExpiresAt = DateTime.UtcNow.AddDays(7)

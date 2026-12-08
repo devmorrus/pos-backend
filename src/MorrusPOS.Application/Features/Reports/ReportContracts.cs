@@ -13,9 +13,11 @@ public record ProfitLossReportDto(
     decimal GrossRevenue,
     decimal TotalDiscount,
     decimal TotalTax,
+    decimal TotalServiceCharge,
     decimal NetRevenue,
     decimal CostOfGoodsSold,
     decimal GrossProfit,
+    decimal TotalRefund,
     IReadOnlyList<ProfitLossCategorySummaryDto> CategoryBreakdown
 );
 
@@ -139,9 +141,12 @@ public record SalesRecapReportDto(
     string OutletName,
     decimal GrossRevenue,
     decimal TotalDiscount,
+    decimal TotalTax,
+    decimal TotalServiceCharge,
     decimal NetRevenue,
     decimal CostOfGoodsSold,
     decimal GrossProfit,
+    decimal TotalRefund,
     IReadOnlyList<SalesProductSummaryDto> ProductBreakdown,
     IReadOnlyList<SalesPaymentSummaryDto> PaymentBreakdown
 );
