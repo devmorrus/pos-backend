@@ -33,6 +33,12 @@ services:
       - Jwt__AccessTokenMinutes=60
       - Frontend__Url=https://pos.morrusdigitalconnecting.com,http://localhost:5173
       - ASPNETCORE_ENVIRONMENT=Development
+      - AnalyticsAi__Enabled=${ANALYTICS_AI_ENABLED:-false}
+      - AnalyticsAi__BaseUrl=${ANALYTICS_AI_BASE_URL:-}
+      - AnalyticsAi__Model=${ANALYTICS_AI_MODEL:-}
+      - AnalyticsAi__ApiKey=${ANALYTICS_AI_API_KEY:-}
+      - AnalyticsAi__TimeoutSeconds=${ANALYTICS_AI_TIMEOUT_SECONDS:-45}
+      - AnalyticsAi__MaxOutputTokens=${ANALYTICS_AI_MAX_OUTPUT_TOKENS:-2000}
     depends_on:
       database:
         condition: service_healthy
@@ -42,8 +48,8 @@ services:
       context: ../pos-frontend
       dockerfile: Dockerfile
       args:
-        - VITE_API_BASE_URL=https://api-pos.morrusdigitalconnecting.com
-        - VITE_SIGNALR_URL=https://api-pos.morrusdigitalconnecting.com/hub/notifications
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://api-pos.morrusdigitalconnecting.com}
+        VITE_SIGNALR_URL: ${VITE_SIGNALR_URL:-https://api-pos.morrusdigitalconnecting.com/hub/notifications}
     container_name: morruspos_frontend
     ports:
       - "8086:80"
